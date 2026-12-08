@@ -20,24 +20,22 @@ Apps config from your org to test or compare against.
       secret scopes, service principal assignment) that this should follow
       instead of the generic one committed here. I don't have an existing
       app to match against — see the note in `app.yaml`.
-- [ ] A Unity Catalog Volume for the audit log, with **write** access for
-      the app's service principal — see "Audit log" below.
+- [ ] A Unity Catalog Volume for the audit log, added to the app as a UC
+      volume resource (key `audit-volume`, Can read and write) — see
+      "Audit log" below.
 
 ## Audit log
 
 The app writes an audit entry for every new session and every
 reconciliation run, one JSON file each (see the README's "Audit log"
-section). On Databricks it must write to a Volume:
+section). On Databricks it writes to a Unity Catalog Volume:
 
 1. **Create or pick a Volume** for it, e.g. `<catalog>.<schema>.<volume>`.
-2. **Grant the app's service principal** (shown on the App's page once it's
-   created) write access, plus read so the Audit log page can list entries:
-
-   ```sql
-   GRANT USE CATALOG ON CATALOG <catalog> TO `<app service principal>`;
-   GRANT USE SCHEMA ON SCHEMA <catalog>.<schema> TO `<app service principal>`;
-   GRANT READ VOLUME, WRITE VOLUME ON VOLUME <catalog>.<schema>.<volume> TO `<app service principal>`;
-   ```
+2. **Add the Volume to the app as a resource.** In the App's settings, add a
+   **UC volume** resource for it with the permission **Can read and write**
+   and the resource key **`audit-volume`**. Databricks then grants the app's
+   service principal that access itself — no `GRANT` statements needed. The
+   Audit log page needs the read side too, to list entries.
 
    People reading the log through the app don't need their own grant — the
    app reads it as the service principal. Keep direct access to the
@@ -47,21 +45,25 @@ section). On Databricks it must write to a Volume:
    ```yaml
    env:
      - name: AUDIT_LOG_DIR
-       value: "/Volumes/<catalog>/<schema>/<volume>/fast-reconciler-audit"
+       valueFrom: audit-volume
      - name: AUDIT_VIEWERS
        value: "first.viewer@example.com,second.viewer@example.com"
-     - name: APP_VERSION       # optional: the git commit you deployed
-       value: "<commit>"
+     - name: APP_VERSION
+       value: "<short hash of the commit being deployed>"
    ```
 
-   - `AUDIT_LOG_DIR` — where entries go. The app creates the `access/` and
-     `runs/` subfolders, each split by month (`access/2026-12/`). Unset, it writes to `audit_log/` in the app's own
-     folder, which on Databricks isn't where you want it.
+   - `AUDIT_LOG_DIR` — `valueFrom: audit-volume` makes Databricks fill in
+     the resource's Volume path (`/Volumes/<catalog>/<schema>/<volume>`), so
+     the path isn't hard-coded in `app.yaml`. The app creates the `access/`
+     and `runs/` subfolders, each split by month (`access/2026-12/`). Unset,
+     it writes to `audit_log/` in the app's own folder, which on Databricks
+     isn't where you want it.
    - `AUDIT_VIEWERS` — comma-separated emails or usernames who see the
-     **Audit log** page. **Always set it on Databricks.** Unset, the page is
-     shown only when running locally.
+     **Audit log** page; case doesn't matter. **Always set it on
+     Databricks.** Unset, the page is shown only when running locally.
    - `APP_VERSION` — recorded on every entry. `databricks sync` doesn't
-     copy `.git`, so without this the version is `unknown`.
+     copy `.git`, so without this the version is `unknown`. See step 1 of
+     "Steps" below.
 
 **Assumed, not verified here:** the user comes from the
 `X-Forwarded-Email` / `X-Forwarded-Preferred-Username` headers Databricks
@@ -70,8 +72,8 @@ Apps forwards, and the app recognises Databricks by the
 are from Databricks' documentation. If the headers are missing, entries
 record the user as unknown and the Audit log page stays hidden.
 
-If a write fails (no grant, wrong path), the page shows a warning and the
-person keeps working — check the first deployed run for that warning.
+If a write fails (resource missing, wrong key or path), the page shows a
+warning and the person keeps working — check the first deployed run for it.
 
 ## Steps (via Databricks CLI, once you have workspace access)
 
