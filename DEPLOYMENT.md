@@ -15,7 +15,10 @@ Apps config from your org to test or compare against.
 - [ ] Decide whether this app will ever use the "Databricks Volume path"
       input mode (vs. upload-only). If yes, the app's service principal
       needs a READ grant on that specific Unity Catalog Volume/path —
-      nothing has been provisioned for this yet.
+      nothing has been provisioned for this yet. (Apps don't mount
+      `/Volumes`; the app reads those paths through the Files API in
+      `databricks-sdk`, using the service principal's credentials, so
+      anyone who can open the app can load any file it can read.)
 - [ ] Ask whether your org has a house convention for `app.yaml` (env vars,
       secret scopes, service principal assignment) that this should follow
       instead of the generic one committed here. I don't have an existing
@@ -57,7 +60,10 @@ section). On Databricks it writes to a Unity Catalog Volume:
      the path isn't hard-coded in `app.yaml`. The app creates the `access/`
      and `runs/` subfolders, each split by month (`access/2026-12/`). Unset,
      it writes to `audit_log/` in the app's own folder, which on Databricks
-     isn't where you want it.
+     isn't where you want it. Writes and reads go through the Files API
+     (`databricks-sdk`, in `requirements.txt`), because Apps don't mount
+     `/Volumes` — ordinary file access fails with "Permission denied:
+     '/Volumes'".
    - `AUDIT_VIEWERS` — comma-separated emails or usernames who see the
      **Audit log** page; case doesn't matter. **Always set it on
      Databricks.** Unset, the page is shown only when running locally.

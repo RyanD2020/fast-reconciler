@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import io
 import os
-from pathlib import Path
 from typing import Any, Callable
 
 import pandas as pd
 import streamlit as st
 
-from . import audit, components
+from . import audit, components, volume_files
 from .brand import STATUS_COLORS
 from .config import ACCOUNTS, AccountConfig, get_account
 from .export import export_workbook
@@ -165,7 +164,7 @@ def source_input(label: str, key: str, badge: str, hint: str = "") -> pd.DataFra
             )
             if not path:
                 return None
-            data, filename = Path(path).read_bytes(), Path(path).name
+            data, filename = volume_files.read_bytes(path), volume_files.basename(path)
         sheet = _pick_sheet(label, key, _sheet_names(data, filename))
         df = _load(data, filename, sheet)
     except Exception as e:

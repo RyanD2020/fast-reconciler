@@ -44,6 +44,7 @@ core/
   export.py                     Excel export -- see "Excel export" below
   insights.py                   Run summaries behind the verdict, KPI tiles and "Run details" (Streamlit-free)
   audit.py                      Audit log: access and run entries, one JSON file each (Streamlit-free)
+  volume_files.py               File write/read/list/exists: /Volumes/ paths via the Databricks SDK Files API, others local
   brand.py                      NYL colors, fonts, status glyphs, credits -- single source of truth
   theme.py                      The stylesheet, built from brand.py (Streamlit-free)
   components.py                 HTML building blocks: hero, verdict, KPI tiles, heartbeat, status matrix... (Streamlit-free)
@@ -58,7 +59,9 @@ tests/
   test_schema.py                Unit tests for column resolution (real SAP layout, TA vs. Amount priority)
   test_insights.py              Unit tests for the verdict / KPI math
   test_components.py            Unit tests for the UI HTML: escaping of uploaded text, verdict wording, markup shape
-  test_audit.py                 Unit tests for the audit log (identity, entries, storage in a temp folder, viewers)
+  test_audit.py                 Unit tests for the audit log (identity, entries, storage in a temp folder and a fake Volume, viewers)
+  test_volume_files.py          Unit tests for volume_files, local and Volume paths
+  fake_files.py                 In-memory stand-in for the SDK's Files API, so no test calls Databricks
 sample_data/
   sample_cadency_export.csv     Synthetic data — NOT real transactions — covers Phase 1 + Phase 2 Flow Codes
   sample_sap_export.csv         Synthetic data — includes one intentional mismatch day
@@ -316,7 +319,10 @@ something unfamiliar:
 `core/audit.py` records two things, each entry in its own JSON file under
 `AUDIT_LOG_DIR` (a Unity Catalog Volume path on Databricks; `audit_log/` in
 the project folder locally, which is gitignored). One file per entry
-because Volumes don't support appending to a shared file well.
+because Volumes don't support appending to a shared file well. Databricks
+Apps don't mount `/Volumes`, so Volume paths are written, listed and read
+through the Databricks SDK's Files API (`core/volume_files.py`), never with
+ordinary file calls; entries are uploaded with `overwrite=False`.
 
 - **`access/<yyyy-mm>/`** — one entry per new browser session (not per rerun):
   session ID, UTC timestamp, the user's email and username from the
