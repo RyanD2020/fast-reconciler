@@ -17,7 +17,7 @@ import streamlit as st
 
 from core import components
 from core.brand import BUILT_BY
-from core.ui import account_selector, apply_brand_theme, render
+from core.ui import account_selector, apply_brand_theme, can_view_audit_log, log_access, render
 
 st.set_page_config(
     page_title="FAST Reconciler | New York Life",
@@ -32,11 +32,15 @@ st.set_page_config(
 )
 apply_brand_theme()
 
+workspace = [st.Page("views/overview.py", title="Overview", icon=":material/dashboard:", default=True)]
+# The audit log lists colleagues' names and activity: only AUDIT_VIEWERS see
+# it (only local runs, when that isn't set). Not in the navigation = not routable.
+if can_view_audit_log():
+    workspace.append(st.Page("views/audit_log.py", title="Audit log", icon=":material/history:"))
+
 pages = st.navigation(
     {
-        "Workspace": [
-            st.Page("views/overview.py", title="Overview", icon=":material/dashboard:", default=True),
-        ],
+        "Workspace": workspace,
         "Reconciliation": [
             st.Page("views/phase1.py", title="Phase 1 · FAST vs. SAP", icon=":material/fact_check:"),
             st.Page("views/phase2.py", title="Phase 2 · Treasury", icon=":material/account_balance:"),
@@ -44,6 +48,7 @@ pages = st.navigation(
         ],
     }
 )
+log_access(first_page=pages.title)  # once per session, not per rerun
 
 with st.sidebar:
     account_selector()

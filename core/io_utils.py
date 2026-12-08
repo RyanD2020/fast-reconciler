@@ -7,8 +7,11 @@ Supports both input modes decided on for the shell:
     /Volumes/catalog/schema/volume/file.xlsx), read as a normal filesystem
     path
 
-No automatic connection to Cadency / SAP / Treasury systems is made here --
-per the CODA meeting notes, v1 stays a manual-file, user-initiated tool.
+Per the 2026-12-07 demo review: this web app is the direction, and
+running it daily from source data is the agreed next step. Until that
+daily loader is built, inputs stay manual -- a file someone uploads or a
+Volume path they enter -- so no automatic connection to Cadency / SAP /
+Treasury systems is made here yet.
 """
 
 from __future__ import annotations

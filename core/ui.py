@@ -9,13 +9,14 @@ components.py / insights.py / theme.py, where it's unit-tested.
 from __future__ import annotations
 
 import io
+import os
 from pathlib import Path
 from typing import Any, Callable
 
 import pandas as pd
 import streamlit as st
 
-from . import components
+from . import audit, components
 from .brand import STATUS_COLORS
 from .config import ACCOUNTS, AccountConfig, get_account
 from .export import export_workbook
@@ -26,6 +27,9 @@ from .theme import brand_css
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 ACCOUNT_KEY = "account_number"
+SESSION_ID_KEY = "audit_session_id"
+ACCESS_LOGGED_KEY = "audit_access_logged"
+AUDIT_INPUTS_KEY = "audit_inputs"  # source key -> core.audit.file_meta, for the run log
 
 
 def render(markup: str) -> None:
@@ -50,6 +54,50 @@ def account_selector() -> AccountConfig:
 
 def current_account() -> AccountConfig:
     return get_account(st.session_state.get(ACCOUNT_KEY, next(iter(ACCOUNTS))))
+
+
+# --- Audit log (core/audit.py holds the logic) ------------------------------
+
+
+def current_identity() -> audit.Identity:
+    """The signed-in user, from the headers Databricks Apps forwards; the OS
+    user (marked local) when there are none."""
+    headers = getattr(getattr(st, "context", None), "headers", None)
+    return audit.identity_from_headers(headers)
+
+
+def session_id() -> str:
+    """One ID per browser session -- session_state survives reruns and page
+    switches, so this (and the access entry) is created once per session."""
+    if SESSION_ID_KEY not in st.session_state:
+        st.session_state[SESSION_ID_KEY] = audit.new_session_id()
+    return st.session_state[SESSION_ID_KEY]
+
+
+def _audit_write_failed(what: str, error: str) -> None:
+    render(
+        components.callout(
+            f"Couldn't write {what} to the audit log ({error}). You can keep working - "
+            "let the app owner know so the log can be fixed.",
+            tone="alert",
+        )
+    )
+
+
+def log_access(first_page: str) -> None:
+    """Records who opened the app: one entry per new session, not per rerun.
+    A failed write is shown once and never blocks the page."""
+    if st.session_state.get(ACCESS_LOGGED_KEY):
+        return
+    st.session_state[ACCESS_LOGGED_KEY] = True
+    entry = audit.access_entry(session_id(), current_identity(), first_page, audit.app_version())
+    error = audit.try_write(entry)
+    if error:
+        _audit_write_failed("this visit", error)
+
+
+def can_view_audit_log() -> bool:
+    return audit.can_view(current_identity(), os.environ.get("AUDIT_VIEWERS"))
 
 
 class _NamedBytes(io.BytesIO):
@@ -86,7 +134,12 @@ def _pick_sheet(label: str, key: str, sheet_names: list[str] | None) -> "int | s
 
 def source_input(label: str, key: str, badge: str, hint: str = "") -> pd.DataFrame | None:
     """Upload widget or Databricks Volume path for one data source. Returns
-    the loaded DataFrame, or None until something loads successfully."""
+    the loaded DataFrame, or None until something loads successfully.
+
+    Also keeps the file's name, sheet, input mode and SHA-256 in
+    session_state under its key, for the run log -- and drops them whenever
+    nothing is loaded, so a run can never be logged against a stale file."""
+    st.session_state.setdefault(AUDIT_INPUTS_KEY, {}).pop(key, None)
     render(components.source_header(badge, label, hint))
     mode = st.radio(
         f"How will you provide the {label}?",
@@ -119,6 +172,13 @@ def source_input(label: str, key: str, badge: str, hint: str = "") -> pd.DataFra
         render(components.callout(f"Could not read the {label}: {e}", tone="alert"))
         return None
 
+    st.session_state[AUDIT_INPUTS_KEY][key] = audit.file_meta(
+        label,
+        filename,
+        sheet if isinstance(sheet, str) else None,
+        "upload" if mode == "Upload file" else "volume_path",
+        data,
+    )
     render(components.loaded(len(df), len(df.columns), sheet if isinstance(sheet, str) else None))
     with st.expander("Preview first 20 rows"):
         st.dataframe(df.head(20), use_container_width=True, hide_index=True)
@@ -156,14 +216,22 @@ def run_with_persistence(
     state_key: str,
     ready: bool,
     account_number: str,
-    compute: Callable[[], Any],
+    compute: Callable[[], dict],
     on_complete: Callable[[Any], None] | None = None,
+    *,
+    phase: str,
+    inputs: dict[str, str],
 ) -> Any | None:
     """Runs compute() when the button is clicked and keeps the result in
     st.session_state, so it survives Streamlit reruns -- a dropped/reconnected
     websocket after the app idles, or simply clicking the Download button.
     st.button() is only True for the one run the click happened in, so
     without this the results would vanish on the very next rerun.
+
+    Every phase runs through here, so this is also where each run is written
+    to the audit log (see _log_run). compute() returns a dict holding
+    "result" plus each input DataFrame; `inputs` maps those keys to the
+    source_input key that loaded them, e.g. {"cadency": "phase2_cadency"}.
 
     Returns the persisted value for the selected account, or None if nothing
     has run yet (or the account changed, which deliberately drops the old
@@ -176,10 +244,40 @@ def run_with_persistence(
             st.session_state.pop(state_key, None)
             render(components.callout(f"{label} could not run: {e}", tone="alert"))
         else:
+            _log_run(value, account_number, phase, inputs)
             st.session_state[state_key] = {"value": value, "account_number": account_number}
             if on_complete is not None:
                 on_complete(value)
     return persisted(state_key, account_number)
+
+
+def _log_run(run: dict, account_number: str, phase: str, inputs: dict[str, str]) -> None:
+    """Writes the run's audit entry and keeps it on the run as run["audit"]
+    (for the run ID and the export's Run log sheet). Any failure is kept as
+    run["audit_error"] and shown with the results -- it never stops the run."""
+    run["audit"], run["audit_error"] = None, None
+    try:
+        registry = st.session_state.get(AUDIT_INPUTS_KEY, {})
+        records = [audit.input_record(role, registry.get(key, {}), run[role]) for role, key in inputs.items()]
+        run["audit"] = audit.run_entry(
+            session_id(), current_identity(), account_number, phase, audit.app_version(), records, run["result"]
+        )
+    except Exception as e:  # building the record must never cost someone their results
+        run["audit_error"] = f"couldn't build the run record - {type(e).__name__}: {e}"
+        return
+    run["audit_error"] = audit.try_write(run["audit"])
+
+
+def run_stamp(run: dict) -> None:
+    """The run ID under the verdict, and a warning if the audit write failed."""
+    entry = run.get("audit")
+    render(components.run_stamp(entry["run_id"] if entry else None, run.get("audit_error")))
+
+
+def run_log_sheet(run: dict) -> list[tuple[str, pd.DataFrame]]:
+    """The export's "Run log" sheet: the run's audit record, so any workbook
+    can be traced to its run. Empty if the record couldn't be built."""
+    return [("Run log", audit.run_log_frame(run["audit"]))] if run.get("audit") else []
 
 
 def workbook_download(run: dict, sheets: list[tuple[str, pd.DataFrame]], filename: str, key: str) -> None:

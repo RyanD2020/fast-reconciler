@@ -13,6 +13,8 @@ from core.ui import (
     current_account,
     render,
     render_results_table,
+    run_log_sheet,
+    run_stamp,
     run_with_persistence,
     source_input,
     workbook_download,
@@ -76,7 +78,8 @@ def _announce(run):
 
 
 run = run_with_persistence(
-    "Run Phase 3 reconciliation", "phase3_state", ready, account.account_number, _compute, on_complete=_announce
+    "Run Phase 3 reconciliation", "phase3_state", ready, account.account_number, _compute, on_complete=_announce,
+    phase="Phase 3", inputs={"cadency": "phase3_cadency", "bank": "phase3_bank", "dcu": "phase3_dcu"},
 )
 
 if run is None:
@@ -89,6 +92,7 @@ else:
     timing_df = result.findings_dataframe(exceptions=False)
 
     render(c.phase3_verdict(result))
+    run_stamp(run)
     if result.daily_results:
         render(c.kpis(c.phase3_kpis(result)))
         render(c.bridge(result, account.account_number))
@@ -129,6 +133,7 @@ else:
             ("Cadency - Raw", run["cadency"]),
             ("Bank - Raw", run["bank"]),
             ("DCU - Raw", run["dcu"]),
+            *run_log_sheet(run),
         ]
         filename = f"phase3_reclaims_{account.account_number}_{dates[0]}_{dates[-1]}.xlsx"
 

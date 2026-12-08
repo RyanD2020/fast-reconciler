@@ -231,6 +231,20 @@ def _verdict(tone: str, glyph: str, title: str, detail: str) -> str:
     """
 
 
+def run_stamp(run_id: str | None, error: str | None) -> str:
+    """The run ID shown with every result, so a screen or workbook can be
+    traced to its audit-log entry -- and a warning when that entry couldn't
+    be written."""
+    if run_id is None:
+        return callout(f"This run has no audit record: {error}", tone="alert")
+    status = f"Not written to the audit log - {error}" if error else "Recorded in the audit log"
+    tone = " is-alert" if error else ""
+    return (
+        f'<div class="nyl-runid{tone}"><span class="nyl-runid__k">Run ID</span>'
+        f'<span class="nyl-runid__v">{esc(run_id)}</span><span class="nyl-runid__s">{esc(status)}</span></div>'
+    )
+
+
 @dataclass(frozen=True)
 class Kpi:
     label: str
