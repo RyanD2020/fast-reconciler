@@ -161,14 +161,29 @@ def callout(text: str, tone: str = "info") -> str:
     )
 
 
+def _coverage_parts(summary: ReconSummary) -> list[str]:
+    """ "2 source data missing", "1 pending" -- only the non-zero ones."""
+    parts = []
+    if summary.source_data_missing:
+        parts.append(f"{summary.source_data_missing} source data missing")
+    if summary.pending:
+        parts.append(f"{summary.pending} pending")
+    return parts
+
+
 def verdict(summary: ReconSummary, noun: str, show_population: bool = False) -> str:
     period = date_range(summary.first_date, summary.last_date)
     net = money(summary.net_difference)
+    manual = [f"{summary.manual_review} manual review"] if summary.manual_review else []
 
     if summary.total == 0:
         tone, glyph = "info", "i"
         title = "No qualifying activity in these files."
         detail = "Every row was filtered out by the rules - check that the right sheets were selected."
+    elif summary.judged == 0 and summary.not_covered:
+        tone, glyph = "info", "i"
+        title = "Nothing to judge yet - the loaded files don't cover these days."
+        detail = " · ".join([*manual, *_coverage_parts(summary), period])
     elif summary.judged == 0:
         tone, glyph = "info", "&#9670;"
         title = f"Only manual-review items in these files ({summary.manual_review})."
@@ -176,7 +191,10 @@ def verdict(summary: ReconSummary, noun: str, show_population: bool = False) -> 
     elif summary.all_clear:
         tone, glyph = "ok", "&#10003;"
         reconciled = f"{summary.reconciled} of {summary.judged} {plural(summary.judged, noun)} reconciled"
-        if summary.manual_review:
+        if summary.not_covered:
+            title = f"Reconciled - every {noun} the files cover matches to the cent."
+            detail = " · ".join([reconciled, *manual, *_coverage_parts(summary), period, f"net difference {net}"])
+        elif summary.manual_review:
             title = f"Reconciled - with {summary.manual_review} routed to manual review."
             detail = f"{reconciled} · {summary.manual_review} manual review · {period} · net difference {net}"
         else:
@@ -191,7 +209,9 @@ def verdict(summary: ReconSummary, noun: str, show_population: bool = False) -> 
         )
         worst = summary.worst
         where = f"{flow_code_of(worst)} on {short_date(worst.recon_date)}" if show_population else short_date(worst.recon_date)
-        detail = f"Largest gap: {where}, {money(worst.difference)} · {period} · net difference {net}"
+        detail = " · ".join(
+            [f"Largest gap: {where}, {money(worst.difference)}", *_coverage_parts(summary), period, f"net difference {net}"]
+        )
 
     return _verdict(tone, glyph, title, detail)
 
@@ -283,6 +303,14 @@ def phase2_kpis(summary: ReconSummary, result: Phase2Result, configured_codes: i
             f"{summary.manual_review}",
             sub="WIRE / INCO, until FAST generates them",
             tone="manual" if summary.manual_review else "neutral",
+        ),
+        Kpi(
+            "Not covered by these files",
+            f"{summary.not_covered}",
+            sub=f"{summary.source_data_missing} source data missing · {summary.pending} pending"
+            if summary.not_covered
+            else "Nothing needs another day's file",
+            tone="manual" if summary.not_covered else "neutral",
         ),
         Kpi(
             "Net difference",
@@ -395,6 +423,8 @@ def legend() -> str:
         f"<span>{_sq('RECONCILED')}Reconciled</span>"
         f"<span>{_sq('DOES NOT RECONCILE')}Does not reconcile</span>"
         f"<span>{_sq('MANUAL REVIEW')}Manual review</span>"
+        f"<span>{_sq('SOURCE DATA MISSING')}Source data missing</span>"
+        f"<span>{_sq('PENDING')}Pending</span>"
         "</div>"
     )
 

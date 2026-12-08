@@ -34,7 +34,8 @@ render(
             ("GDS checks", "Split by Reference 7: C / S / I"),
             ("-495 / +195 wires", "Always manual review"),
             ("+166 / -468 reclaims", "Judged before Phase 3 netting - expected exceptions"),
-            ("Phase 2 sign", "As exported - not yet confirmed"),
+            ("Day outside the files", "Source data missing or pending - not judged"),
+            ("Phase 2 sign", "As exported - every code that ties on the 9/1 data does so unflipped"),
         ],
         trusted_hint_html="Flow-code rules live in <code>core/config.py</code>.",
     )
@@ -59,7 +60,11 @@ def _compute():
 
 def _announce(run):
     s = summarize(run["result"].daily_results)
-    st.toast(f"Phase 2 complete - {s.reconciled} of {s.judged} flow-code days reconciled, {s.manual_review} for manual review.")
+    uncovered = f", {s.not_covered} not covered by these files" if s.not_covered else ""
+    st.toast(
+        f"Phase 2 complete - {s.reconciled} of {s.judged} flow-code days reconciled, "
+        f"{s.manual_review} for manual review{uncovered}."
+    )
 
 
 run = run_with_persistence(

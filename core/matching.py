@@ -142,15 +142,21 @@ def run_phase2(
         (Date basis: whichever date column resolve_bank_columns finds.)
 
     A day that doesn't reconcile gets a note when the inputs themselves
-    explain the difference -- see _phase2_note. The status is still judged
-    with zero tolerance; the note only says why.
+    explain the difference -- see _phase2_note. When the reason is that the
+    loaded files don't cover the day, it isn't judged: it's SOURCE DATA
+    MISSING when part of its activity isn't in a loaded file (9/1 test
+    data: the 9/1 bank -466 pays EFTs posted 8/28, which aren't in a 9/1
+    Cadency file; likewise a day past the Cadency file's last post date),
+    or PENDING when it settles after the last bank date
+    loaded (EFTs posted 9/1 settle 9/3, after the Treasury file ends).
+    Zero tolerance is unchanged: a day both files cover that differs by a
+    cent is DOES NOT RECONCILE. Reclaim codes are always judged.
 
     Uses the same correctly-signed Cadency amount column as Phase 1 ("TA" /
-    "True Amount", not unsigned "Amount" -- see schema.py docstring item 3).
-    No sign flip is applied here yet, unlike Phase 1: that flip was
-    confirmed against real Phase 1 data specifically, and there's no
-    equivalent confirmation yet for the Phase 2 bank/Cadency relationship.
-    Confirm against real Phase 2 data before assuming either direction.
+    "True Amount", not unsigned "Amount" -- see schema.py docstring item 3),
+    as exported -- no sign flip. Unlike Phase 1, where Cadency and SAP
+    record the same activity with opposite signs, on the real 9/1 data
+    every Phase 2 flow code that ties does so with no sign flip.
     """
     bank_df = normalize_bank_export(bank_df)
     trans_type_col = resolve_trans_type_column(cadency_df)
@@ -208,7 +214,9 @@ def run_phase2(
                 status = ReconStatus.DOES_NOT_RECONCILE
             note = ""
             if status != ReconStatus.RECONCILED:
-                note = _phase2_note(recon_date, rule, account, settlement_lag, cadency_post_range, bank_range)
+                coverage, note = _phase2_note(recon_date, rule, account, settlement_lag, cadency_post_range, bank_range)
+                if status == ReconStatus.DOES_NOT_RECONCILE and coverage is not None:
+                    status = coverage
             daily_results.append(
                 DailyResult(
                     recon_date=recon_date,
@@ -262,18 +270,34 @@ def _phase2_note(
     settlement_lag: int,
     cadency_post_range: tuple[date, date] | None,
     bank_range: tuple[date, date] | None,
-) -> str:
+) -> tuple[ReconStatus | None, str]:
     """Why a Phase 2 day can't be expected to tie, when the inputs say so:
     the day sits outside what one of the files covers, or it's a reclaim
-    code that needs Phase 3's legacy-account netting first. Returns "" when
-    nothing explains the difference -- that's a genuine break.
+    code that needs Phase 3's legacy-account netting first.
+
+    Returns (status, note). The status replaces DOES NOT RECONCILE when the
+    files don't cover the day:
+      PENDING             - the day is after the Treasury file's last date,
+                            so its bank settlement isn't loaded yet.
+      SOURCE_DATA_MISSING - part of the day's activity isn't in a loaded
+                            file: the day is before the Treasury file's
+                            first date, activity settling it was posted
+                            before the Cadency file's first post date, or
+                            the day is past the Cadency file's last post
+                            date (the Treasury file runs later), so its
+                            Cadency side isn't loaded.
+    The status is None for reclaim codes: they're judged as before,
+    expected not to tie until Phase 3. The note is "" when nothing
+    explains the difference -- that's a genuine break.
     """
-    notes = []
+    status, notes = None, []
     if bank_range and not bank_range[0] <= recon_date <= bank_range[1]:
         notes.append(f"Outside the Treasury file's dates ({_span(bank_range)}) - the bank side for this day wasn't loaded.")
+        status = ReconStatus.PENDING if recon_date > bank_range[1] else ReconStatus.SOURCE_DATA_MISSING
     elif cadency_post_range:
         first_post = recon_date - timedelta(days=settlement_lag)
         if first_post < cadency_post_range[0] or recon_date > cadency_post_range[1]:
+            status = ReconStatus.SOURCE_DATA_MISSING
             if settlement_lag:
                 notes.append(
                     f"Effective Date basis: activity settling this day posts up to {settlement_lag} days earlier, "
@@ -285,13 +309,14 @@ def _phase2_note(
                     "the Cadency side for this day wasn't loaded."
                 )
     if rule.phase == 3:
+        status = None
         legacy = (
             account.legacy_account_187
             if account.reclaim_credit_trans_type in rule.cadency_trans_type_codes
             else account.legacy_account_147
         )
         notes.append(f"Reclaim - judged before Phase 3 nets it against legacy Account {legacy}; a difference is expected until then.")
-    return " ".join(notes)
+    return status, " ".join(notes)
 
 
 def _span(dates: tuple[date, date]) -> str:
