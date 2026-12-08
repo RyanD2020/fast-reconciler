@@ -29,7 +29,9 @@ class TestExportWorkbook(unittest.TestCase):
         self.assertEqual([c.value for c in ws[2]], ["2026-08-03", 100.0, 100.0, "RECONCILED"])
 
     def test_status_rows_are_color_filled(self):
-        results = pd.DataFrame({"Status": ["RECONCILED", "DOES NOT RECONCILE", "MANUAL REVIEW"]})
+        results = pd.DataFrame(
+            {"Status": ["RECONCILED", "DOES NOT RECONCILE", "MANUAL REVIEW", "SOURCE DATA MISSING", "PENDING"]}
+        )
         raw = export_workbook([("Results", results)])
         wb = openpyxl.load_workbook(BytesIO(raw))
         ws = wb["Results"]
@@ -37,6 +39,8 @@ class TestExportWorkbook(unittest.TestCase):
         self.assertEqual(ws.cell(row=2, column=1).fill.fgColor.rgb, "00D4EDDA")
         self.assertEqual(ws.cell(row=3, column=1).fill.fgColor.rgb, "00F8D7DA")
         self.assertEqual(ws.cell(row=4, column=1).fill.fgColor.rgb, "00FFF3CD")
+        self.assertEqual(ws.cell(row=5, column=1).fill.fgColor.rgb, "00E2E3E5")
+        self.assertEqual(ws.cell(row=6, column=1).fill.fgColor.rgb, "00D6E4FF")
 
     def test_sheet_name_truncated_to_excel_limit(self):
         long_name = "A" * 40

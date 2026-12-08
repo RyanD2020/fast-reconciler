@@ -14,9 +14,18 @@ from datetime import date
 import pandas as pd
 
 from core import components as c
+from core.brand import STATUS_COLORS, STATUS_CSS, STATUS_GLYPHS
 from core.config import get_account
 from core.insights import summarize
-from core.models import FINDING_NO_BANK_RECEIPT, FINDING_TIMING, DailyResult, Phase3Finding, Phase3Result, ReconStatus
+from core.models import (
+    FINDING_NO_BANK_RECEIPT,
+    FINDING_TIMING,
+    DailyResult,
+    Phase2Result,
+    Phase3Finding,
+    Phase3Result,
+    ReconStatus,
+)
 from core.theme import brand_css
 
 
@@ -100,6 +109,35 @@ class TestVerdict(unittest.TestCase):
     def test_no_activity(self):
         self.assertIn("No qualifying activity", c.verdict(summarize([]), "day"))
 
+    def test_reconciled_with_days_the_files_dont_cover(self):
+        results = [
+            _r(3, 0, ReconStatus.RECONCILED, "Phase 2 - +301"),
+            _r(3, -1800, ReconStatus.SOURCE_DATA_MISSING, "Phase 2 - -466"),
+            _r(5, 2500, ReconStatus.PENDING, "Phase 2 - -466"),
+        ]
+        html = c.verdict(summarize(results), "flow-code day", show_population=True)
+        self.assertIn("is-ok", html)
+        self.assertIn("every flow-code day the files cover matches to the cent", html)
+        self.assertIn("1 of 1 flow-code day reconciled · 1 source data missing · 1 pending", html)
+
+    def test_failure_also_counts_days_the_files_dont_cover(self):
+        results = [_r(4, -10, ReconStatus.DOES_NOT_RECONCILE, "Phase 2 - +168"), _r(5, 99, ReconStatus.PENDING, "Phase 2 - -466")]
+        html = c.verdict(summarize(results), "flow-code day", show_population=True)
+        self.assertIn("1 of 1 flow-code day does not reconcile", html)
+        self.assertIn("+168 on Aug 4, 2026", html)  # the pending row's bigger gap isn't the worst
+        self.assertIn("1 pending", html)
+
+    def test_nothing_covered_is_not_called_manual_review(self):
+        html = c.verdict(summarize([_r(5, 99, ReconStatus.PENDING, "Phase 2 - -466")]), "flow-code day")
+        self.assertIn("Nothing to judge yet", html)
+        self.assertNotIn("manual-review", html)
+
+    def test_phase2_kpis_count_days_the_files_dont_cover(self):
+        results = [_r(3, 0, ReconStatus.RECONCILED, "Phase 2 - +301"), _r(5, 99, ReconStatus.PENDING, "Phase 2 - -466")]
+        result = Phase2Result("19803075", results, pd.DataFrame(), pd.DataFrame())
+        tile = next(k for k in c.phase2_kpis(summarize(results), result, 10) if k.label == "Not covered by these files")
+        self.assertEqual((tile.value, tile.sub), ("1", "0 source data missing · 1 pending"))
+
 
 class TestVisuals(unittest.TestCase):
     def test_heartbeat_has_one_square_per_day_with_glyph(self):
@@ -108,6 +146,28 @@ class TestVisuals(unittest.TestCase):
         self.assertIn("nyl-sq is-ok", html)
         self.assertIn("nyl-sq is-bad", html)
         self.assertIn("✓", html)  # status is never color-only
+
+    def test_every_status_has_its_own_glyph_and_square(self):
+        # Status is never color alone: each one needs a distinct glyph, a
+        # square style the stylesheet defines, and a legend entry.
+        css = brand_css()
+        statuses = [s.value for s in ReconStatus]
+        self.assertEqual(len({STATUS_GLYPHS[s] for s in statuses}), len(statuses))
+        legend = c.legend()
+        for s in statuses:
+            self.assertIn(f".nyl-sq.is-{STATUS_CSS[s]}", css)
+            self.assertIn(f"nyl-sq is-{STATUS_CSS[s]}", legend)
+            self.assertIn(s, STATUS_COLORS)
+
+    def test_matrix_squares_for_days_the_files_dont_cover(self):
+        rules = list(get_account("19803075").flow_code_rules)
+        results = [_r(1, -1800, ReconStatus.SOURCE_DATA_MISSING, "Phase 2 - -466"), _r(3, 2500, ReconStatus.PENDING, "Phase 2 - -466")]
+        html = c.status_matrix(results, rules)
+        legend = c.legend()
+        self.assertEqual(html.count("nyl-sq is-missing") - legend.count("nyl-sq is-missing"), 1)
+        self.assertEqual(html.count("nyl-sq is-pending") - legend.count("nyl-sq is-pending"), 1)
+        self.assertIn("SOURCE DATA MISSING", html)  # in the tooltip, with the note
+        self.assertIn("PENDING", html)
 
     def test_status_matrix_marks_days_without_activity(self):
         rules = list(get_account("19803075").flow_code_rules)

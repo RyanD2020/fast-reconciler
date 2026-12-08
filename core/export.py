@@ -21,6 +21,8 @@ _STATUS_FILLS = {
     ReconStatus.RECONCILED.value: PatternFill("solid", fgColor="D4EDDA"),
     ReconStatus.DOES_NOT_RECONCILE.value: PatternFill("solid", fgColor="F8D7DA"),
     ReconStatus.MANUAL_REVIEW.value: PatternFill("solid", fgColor="FFF3CD"),
+    ReconStatus.SOURCE_DATA_MISSING.value: PatternFill("solid", fgColor="E2E3E5"),
+    ReconStatus.PENDING.value: PatternFill("solid", fgColor="D6E4FF"),
 }
 
 
@@ -30,9 +32,10 @@ def export_workbook(sheets: list[tuple[str, pd.DataFrame]]) -> bytes:
     st.download_button). Sheet names are truncated to Excel's 31-char limit.
 
     The first sheet is treated as the results/compare sheet: if it has a
-    "Status" column, each row is fully color-filled to match the app's
-    RECONCILED / DOES NOT RECONCILE / MANUAL REVIEW convention, so the
-    workbook is legible on its own, without the app.
+    "Status" column, each row is fully color-filled by status (RECONCILED /
+    DOES NOT RECONCILE / MANUAL REVIEW / SOURCE DATA MISSING / PENDING), so
+    the workbook is legible on its own, without the app. The Status text is
+    always there too, so the fill is never the only cue.
     """
     buffer = BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:

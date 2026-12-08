@@ -257,6 +257,8 @@ _COMPONENTS = """
 .nyl-sq.is-bad { background: var(--nyl-dark); }
 .nyl-sq.is-manual { background: var(--nyl-blue); }
 .nyl-sq.is-empty { background: transparent; box-sizing: border-box; border: 1px solid var(--nyl-grey); }
+.nyl-sq.is-missing, .nyl-sq.is-pending { background: var(--nyl-white); box-sizing: border-box; border: 2px solid var(--nyl-blue); color: var(--nyl-blue); }
+.nyl-sq.is-missing { border-style: dashed; border-color: var(--nyl-ink-muted); color: var(--nyl-ink-muted); }
 .nyl-legend .nyl-sq { width: 16px; height: 16px; font-size: 10px; }
 
 .nyl-beat__months { display: flex; flex-wrap: wrap; gap: 18px 28px; }

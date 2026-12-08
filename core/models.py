@@ -11,6 +11,9 @@ class ReconStatus(str, Enum):
     RECONCILED = "RECONCILED"
     DOES_NOT_RECONCILE = "DOES NOT RECONCILE"
     MANUAL_REVIEW = "MANUAL REVIEW"
+    # Not judged: the loaded files don't cover the day (Phase 2 -- see matching._phase2_note).
+    SOURCE_DATA_MISSING = "SOURCE DATA MISSING"  # part of the day's activity isn't in a loaded file
+    PENDING = "PENDING"  # it settles after the last bank date loaded
 
 
 @dataclass

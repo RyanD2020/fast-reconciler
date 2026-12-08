@@ -47,6 +47,19 @@ class TestSummarize(unittest.TestCase):
         self.assertEqual((s.judged, s.manual_review), (1, 1))
         self.assertEqual(s.net_difference, 0.0)
 
+    def test_rows_the_files_dont_cover_are_counted_not_judged(self):
+        # A source-data-missing or pending row's difference isn't a break:
+        # it mustn't count against the verdict, the net, or the worst gap.
+        s = summarize([
+            _result(1, 200, 200, ReconStatus.RECONCILED, "Phase 2 - +301"),
+            _result(1, -1800, 0, ReconStatus.SOURCE_DATA_MISSING, "Phase 2 - -466"),
+            _result(3, 0, -2500, ReconStatus.PENDING, "Phase 2 - -466"),
+        ])
+        self.assertTrue(s.all_clear)
+        self.assertEqual((s.judged, s.source_data_missing, s.pending, s.not_covered), (1, 1, 1, 2))
+        self.assertEqual((s.net_difference, s.gross_difference), (0.0, 0.0))
+        self.assertIsNone(s.worst)
+
     def test_empty(self):
         s = summarize([])
         self.assertFalse(s.all_clear)

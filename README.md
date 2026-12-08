@@ -19,7 +19,7 @@ debits (-468) still waiting on test data.
 | Phase | Status | What it does |
 |---|---|---|
 | Phase 1 — FAST vs. SAP | **Built & tested** | Aggregate, exact-match, daily. See `core/matching.py::run_phase1`. |
-| Phase 2 — Treasury Flow Codes | **Built & tested** | Each Flow Code reconciles independently, daily, against its own Cadency population, incl. the -466 effective-date exception and -495/+195 manual review. See `core/matching.py::run_phase2`. |
+| Phase 2 — Treasury Flow Codes | **Built & tested** | Each Flow Code reconciles independently, daily, against its own Cadency population, incl. the -466 effective-date exception, -495/+195 manual review, and `SOURCE DATA MISSING` / `PENDING` for days the loaded files don't cover. See `core/matching.py::run_phase2`. |
 | Phase 3 — Reclaim credits (+166, Acct 187) | **Built & tested** | Cadency RCCR reclaims net of DCU's splits to other accounts, matched daily to bank +166, with timing research that isolates what's left to look into. See `core/matching.py::run_phase3` and [Phase 3](#phase-3--reclaim-credits-net-of-dcu-splits). |
 | Phase 3 — Reclaim debits (-468, Acct 147) | Not started | No test data yet. |
 
@@ -49,7 +49,7 @@ core/
   ui.py                         Thin Streamlit glue: file inputs + sheet picker, Run button persistence, workbook download
 tests/
   test_phase1_matching.py       Unit tests for run_phase1 (stdlib unittest, no extra deps)
-  test_phase2_matching.py       Unit tests for run_phase2, incl. -466/-GDSCK_* Reference 7 split and manual review
+  test_phase2_matching.py       Unit tests for run_phase2, incl. -466/-GDSCK_* Reference 7 split, manual review, source data missing / pending
   test_phase3_matching.py       Unit tests for run_phase3: DCU splits, ignored accounts, a whole synthetic month
   test_timing.py                Unit tests for the timing research (same-day, next-day, runs, set-aside, unclaimed)
   test_export.py                Unit tests for export_workbook (sheet names, content, status color-fill)
@@ -87,6 +87,24 @@ upload `sample_cadency_export.csv` and `sample_bank_export.csv`. You should
 see six `RECONCILED` Flow Codes, one `DOES NOT RECONCILE` Flow Code
 (`+GDSCK_S`, off by $10 — intentional), and `-495`/`+195` both flagged
 `MANUAL REVIEW` regardless of whether the amounts happen to match.
+
+When a Phase 2 day doesn't tie because the loaded files don't cover it,
+it isn't judged — it gets one of two statuses instead, with a note saying
+why:
+
+- **`SOURCE DATA MISSING`** — part of the day's activity isn't in a loaded
+  file: a day before the Treasury file starts, a day past the Cadency
+  file's last post date (the Treasury file runs later, so the Cadency side
+  isn't loaded), or (Effective Date basis) activity settling that day was
+  posted before the Cadency file starts. With the real 9/1 files, the 9/1
+  bank `-466` pays EFTs posted 8/28, which aren't in a 9/1 Cadency file.
+- **`PENDING`** — it settles after the last bank date loaded. With the 9/1
+  files, EFTs posted 9/1 settle 9/3, after the Treasury file ends.
+
+Zero tolerance is unchanged: a day both files cover that differs by a cent
+is still `DOES NOT RECONCILE`, and reclaim codes (`+166` / `-468`) are
+judged as before. Phase 2 uses Cadency's sign as exported: on the real
+9/1 data, every Phase 2 flow code that ties does so with no sign flip.
 
 For Phase 3, open **Phase 3 · Reclaims** and load the three
 `sample_phase3_*.csv` files (Cadency, Treasury, DCU). You should see
@@ -202,7 +220,10 @@ red or yellow, and specifies white/grey as the *only* background colors —
 so status is now shown via bold colored **text** instead (Green /
 Dark Blue / Blue — Dark Blue standing in as the most severe color for
 DOES NOT RECONCILE, since there's no red to reach for), on plain
-white/grey rows. Revisit this if NYL brand guidance ever adds a defined
+white/grey rows. The two statuses that aren't judged — SOURCE DATA
+MISSING and PENDING — are outlined squares on white rather than filled
+ones (dashed muted ink and solid Blue), so they read as "no verdict yet"
+at a glance. Revisit this if NYL brand guidance ever adds a defined
 "fail" or "warning" color.
 
 **A second deliberate deviation:** numerals (KPI values, step and phase
@@ -226,7 +247,8 @@ not an official asset. Swap `core/components.py::logo_mark` (and
   the largest gap when it didn't.
 - **KPI tiles**, a **daily heartbeat** (one square per day, Phase 1) and a
   **status matrix** (flow codes x days, Phase 2). Status is never color
-  alone — every square carries a glyph (✓ / ✕ / ◆) and a hover tooltip, and
+  alone — every square carries a glyph (✓ reconciled / ✕ does not reconcile /
+  ◆ manual review / ? source data missing / → pending) and a hover tooltip, and
   the same numbers are in the "Daily results" table.
 - **Run details** tab: which columns resolved, which sign convention was
   applied, how many rows survived the rules — so a surprising total can be
@@ -274,7 +296,8 @@ this can slot into his existing process rather than replace it with
 something unfamiliar:
 
 1. **Results** — the daily/per-Flow-Code compare, color-coded
-   RECONCILED/DOES NOT RECONCILE/MANUAL REVIEW. This is the actual
+   RECONCILED/DOES NOT RECONCILE/MANUAL REVIEW/SOURCE DATA MISSING/PENDING
+   (the Status text is always there too). This is the actual
    improvement over the manual version: an automated pass/fail instead of
    eyeballing two totals.
 2. **Cadency - Phase N Qualifying** / **SAP or Bank - Phase N Qualifying** —

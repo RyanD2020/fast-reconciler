@@ -60,30 +60,152 @@ class TestPhase2Matching(unittest.TestCase):
         self.assertEqual(day.note, "")
         self.assertNotIn("Note", result.as_dataframe().columns)
 
-    def test_466_coverage_gaps_are_noted_not_reconciled(self):
-        # 9/1 test data: EFTs posted 9/1 settle 9/3. The 9/1 bank -466 belongs
-        # to EFTs posted before 9/1 (not in the file), and the 9/3 Cadency
-        # side has no Treasury file loaded. Both stay DOES NOT RECONCILE,
-        # each with a note saying why.
+    def _one_day_eft_files(self):
+        # Shaped like the 9/1 files: one Cadency day, one Treasury day. EFTs
+        # posted 9/1 settle 9/3, so the 9/1 bank -466 pays EFTs posted before
+        # 9/1 -- not in a 9/1 Cadency file -- and the 9/3 settlement falls
+        # after the Treasury file ends. Synthetic amounts.
         cadency = pd.DataFrame(
             {
                 "Reference 10": ["GDS"],
                 "Reference 9": ["5801"],
                 "Reference 7": ["E"],
-                "TA": [-5544.16],
+                "TA": [-2500.00],
                 "Post Date": [datetime(2026, 9, 1)],
                 "Effective Date": [datetime(2026, 9, 3)],
             }
         )
-        bank = pd.DataFrame({"Flow Code": ["-466"], "Date": [datetime(2026, 9, 1)], "Amount": [-13485.27]})
+        bank = pd.DataFrame({"Flow Code": ["-466"], "Date": [datetime(2026, 9, 1)], "Amount": [-1800.00]})
         result = run_phase2(cadency, bank, self.account)
-        by_date = {r.recon_date.day: r for r in result.daily_results}
+        return result, {r.recon_date.day: r for r in result.daily_results}
 
-        self.assertEqual(by_date[1].status, ReconStatus.DOES_NOT_RECONCILE)
-        self.assertIn("posts up to 2 days earlier", by_date[1].note)
-        self.assertEqual(by_date[3].status, ReconStatus.DOES_NOT_RECONCILE)
-        self.assertIn("Outside the Treasury file's dates", by_date[3].note)
+    def test_466_bank_line_for_efts_posted_before_the_cadency_file_is_source_data_missing(self):
+        result, by_date = self._one_day_eft_files()
+        day = by_date[1]
+        self.assertEqual(day.status, ReconStatus.SOURCE_DATA_MISSING)
+        self.assertEqual(day.difference, -1800.00)  # still shown, just not judged
+        self.assertIn("posts up to 2 days earlier", day.note)
         self.assertIn("Note", result.as_dataframe().columns)
+
+    def test_466_efts_settling_after_the_treasury_file_are_pending(self):
+        _, by_date = self._one_day_eft_files()
+        day = by_date[3]
+        self.assertEqual(day.status, ReconStatus.PENDING)
+        self.assertEqual(day.source_b_total, -2500.00)
+        self.assertIn("Outside the Treasury file's dates (09/01/2026)", day.note)
+
+    def test_day_before_the_treasury_file_is_source_data_missing(self):
+        cadency = pd.DataFrame(
+            {
+                "Reference 10": ["FAST", "FAST"],
+                "Reference 9": ["CHKD", "CHKD"],
+                "Reference 7": ["", ""],
+                "TA": [300.00, 200.00],
+                "Post Date": [datetime(2026, 8, 31), datetime(2026, 9, 1)],
+                "Effective Date": [datetime(2026, 8, 31), datetime(2026, 9, 1)],
+            }
+        )
+        bank = pd.DataFrame({"Flow Code": ["+301"], "Date": [datetime(2026, 9, 1)], "Amount": [200.00]})
+        by_date = {r.recon_date.day: r.status for r in run_phase2(cadency, bank, self.account).daily_results}
+        self.assertEqual(by_date[31], ReconStatus.SOURCE_DATA_MISSING)
+        self.assertEqual(by_date[1], ReconStatus.RECONCILED)
+
+    def test_day_after_the_treasury_file_is_pending(self):
+        cadency = pd.DataFrame(
+            {
+                "Reference 10": ["FAST", "FAST"],
+                "Reference 9": ["CHKD", "CHKD"],
+                "Reference 7": ["", ""],
+                "TA": [200.00, 300.00],
+                "Post Date": [datetime(2026, 9, 1), datetime(2026, 9, 2)],
+                "Effective Date": [datetime(2026, 9, 1), datetime(2026, 9, 2)],
+            }
+        )
+        bank = pd.DataFrame({"Flow Code": ["+301"], "Date": [datetime(2026, 9, 1)], "Amount": [200.00]})
+        by_date = {r.recon_date.day: r.status for r in run_phase2(cadency, bank, self.account).daily_results}
+        self.assertEqual(by_date[2], ReconStatus.PENDING)
+        self.assertEqual(by_date[1], ReconStatus.RECONCILED)
+
+    def test_466_day_both_files_cover_still_does_not_reconcile(self):
+        # Zero tolerance holds once the files cover the day: the Cadency file
+        # reaches back to 8/30, so everything settling 9/1 is loaded, and a
+        # one-cent difference is a genuine break.
+        cadency = pd.DataFrame(
+            {
+                "Reference 10": ["GDS", "FAST"],
+                "Reference 9": ["5801", "CHKD"],
+                "Reference 7": ["E", ""],
+                "TA": [-1000.00, 50.00],
+                "Post Date": [datetime(2026, 8, 30), datetime(2026, 9, 1)],
+                "Effective Date": [datetime(2026, 9, 1), datetime(2026, 9, 1)],
+            }
+        )
+        bank = pd.DataFrame(
+            {
+                "Flow Code": ["-466", "+301"],
+                "Date": [datetime(2026, 9, 1)] * 2,
+                "Amount": [-999.99, 50.00],
+            }
+        )
+        day = next(r for r in run_phase2(cadency, bank, self.account).daily_results if r.population == "Phase 2 - -466")
+        self.assertEqual(day.status, ReconStatus.DOES_NOT_RECONCILE)
+        self.assertEqual(day.difference, 0.01)
+        self.assertEqual(day.note, "")
+
+    def test_day_past_the_cadency_file_is_source_data_missing(self):
+        # The Treasury file runs a day past the Cadency file, so that day's
+        # Cadency side isn't loaded.
+        cadency = pd.DataFrame(
+            {
+                "Reference 10": ["FAST"],
+                "Reference 9": ["CHKD"],
+                "Reference 7": [""],
+                "TA": [200.00],
+                "Post Date": [datetime(2026, 9, 1)],
+                "Effective Date": [datetime(2026, 9, 1)],
+            }
+        )
+        bank = pd.DataFrame(
+            {"Flow Code": ["+301", "+301"], "Date": [datetime(2026, 9, 1), datetime(2026, 9, 2)], "Amount": [200.00, 75.00]}
+        )
+        day = next(r for r in run_phase2(cadency, bank, self.account).daily_results if r.recon_date.day == 2)
+        self.assertEqual(day.status, ReconStatus.SOURCE_DATA_MISSING)
+        self.assertIn("Outside the Cadency file's post dates", day.note)
+
+    def test_reclaim_code_outside_the_files_keeps_its_treatment(self):
+        # +166 is judged before Phase 3's netting either way -- a coverage
+        # gap doesn't turn it into SOURCE DATA MISSING or PENDING.
+        cadency = pd.DataFrame(
+            {
+                "Reference 10": ["FAST"],
+                "Reference 9": ["RCCR"],
+                "Reference 7": [""],
+                "TA": [400.00],
+                "Post Date": [datetime(2026, 9, 2)],
+                "Effective Date": [datetime(2026, 9, 2)],
+            }
+        )
+        bank = pd.DataFrame({"Flow Code": ["+166"], "Date": [datetime(2026, 9, 1)], "Amount": [250.00]})
+        days = [r for r in run_phase2(cadency, bank, self.account).daily_results if r.population == "Phase 2 - +166"]
+        self.assertEqual([r.recon_date.day for r in days], [1, 2])
+        for day in days:
+            self.assertEqual(day.status, ReconStatus.DOES_NOT_RECONCILE)
+            self.assertIn("legacy Account 187", day.note)
+
+    def test_manual_review_outside_the_files_stays_manual_review(self):
+        cadency = pd.DataFrame(
+            {
+                "Reference 10": ["FAST"],
+                "Reference 9": ["WIRE"],
+                "Reference 7": [""],
+                "TA": [-1000.00],
+                "Post Date": [datetime(2026, 9, 2)],
+                "Effective Date": [datetime(2026, 9, 2)],
+            }
+        )
+        bank = pd.DataFrame({"Flow Code": ["-495"], "Date": [datetime(2026, 9, 1)], "Amount": [-1000.00]})
+        statuses = {r.status for r in run_phase2(cadency, bank, self.account).daily_results}
+        self.assertEqual(statuses, {ReconStatus.MANUAL_REVIEW})
 
     def test_466_uses_effective_date_not_post_date(self):
         # Post Date 8/4, Effective Date 8/6 - bank activity settles 8/6.

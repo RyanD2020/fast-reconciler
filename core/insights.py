@@ -28,7 +28,9 @@ class ReconSummary:
     reconciled: int
     not_reconciled: int
     manual_review: int
-    net_difference: float  # over judged rows only -- manual-review rows aren't judged
+    source_data_missing: int
+    pending: int
+    net_difference: float  # over judged rows only -- manual-review, source-data-missing and pending rows aren't judged
     gross_difference: float  # sum of |difference| over judged rows
     worst: DailyResult | None  # largest |difference| among rows that don't reconcile
     first_date: date | None
@@ -40,12 +42,20 @@ class ReconSummary:
         return self.reconciled + self.not_reconciled
 
     @property
+    def not_covered(self) -> int:
+        """Rows the loaded files don't cover -- source data missing or pending."""
+        return self.source_data_missing + self.pending
+
+    @property
     def all_clear(self) -> bool:
         return self.total > 0 and self.not_reconciled == 0
 
 
+_JUDGED = (ReconStatus.RECONCILED, ReconStatus.DOES_NOT_RECONCILE)
+
+
 def summarize(daily_results: list[DailyResult]) -> ReconSummary:
-    judged = [r for r in daily_results if r.status != ReconStatus.MANUAL_REVIEW]
+    judged = [r for r in daily_results if r.status in _JUDGED]
     failing = [r for r in judged if r.status == ReconStatus.DOES_NOT_RECONCILE]
     dates = sorted({r.recon_date for r in daily_results})
     return ReconSummary(
@@ -53,6 +63,8 @@ def summarize(daily_results: list[DailyResult]) -> ReconSummary:
         reconciled=sum(r.status == ReconStatus.RECONCILED for r in daily_results),
         not_reconciled=len(failing),
         manual_review=sum(r.status == ReconStatus.MANUAL_REVIEW for r in daily_results),
+        source_data_missing=sum(r.status == ReconStatus.SOURCE_DATA_MISSING for r in daily_results),
+        pending=sum(r.status == ReconStatus.PENDING for r in daily_results),
         net_difference=round(sum(r.difference for r in judged), 2),
         gross_difference=round(sum(abs(r.difference) for r in judged), 2),
         worst=max(failing, key=lambda r: abs(r.difference)) if failing else None,
@@ -107,7 +119,7 @@ def phase2_run_facts(
     return [
         ("Cadency trans-type column", resolve_trans_type_column(cadency_df)),
         ("Cadency amount column", _amount_label(cadency_df)),
-        ("Sign convention", "As exported (Phase 2 sign relationship not yet confirmed)"),
+        ("Sign convention", "As exported - no flip (every flow code that ties on the real 9/1 data does so unflipped)"),
         ("Bank columns", f"{bank_cols['flow_code']} / {bank_cols['date']} / {bank_cols['amount']}"),
         (
             "Flow codes configured",
