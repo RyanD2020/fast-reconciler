@@ -14,7 +14,9 @@ Two kinds of entry, each written to its own JSON file:
 One file per entry because Unity Catalog Volumes don't support appending to
 a shared file well, and it means two people running at once can't clobber
 each other's entries. AUDIT_LOG_DIR is a Volume path on Databricks; locally
-it defaults to audit_log/ in the project folder (gitignored).
+it defaults to audit_log/ in the project folder (gitignored). Files are
+written, listed and read through core/volume_files.py, because Databricks
+Apps don't mount /Volumes -- Volume paths go through the SDK's Files API.
 
 Identity comes from the headers Databricks Apps forwards with every request
 (X-Forwarded-Email, X-Forwarded-Preferred-Username). Running locally there
@@ -39,6 +41,7 @@ from typing import Iterable, Mapping
 
 import pandas as pd
 
+from . import volume_files
 from .insights import summarize
 from .models import ReconStatus
 from .schema import (
@@ -50,7 +53,7 @@ from .schema import (
 
 ACCESS = "access"
 RUNS = "runs"
-DEFAULT_LOG_DIR = Path(__file__).resolve().parent.parent / "audit_log"
+DEFAULT_LOG_DIR = str(Path(__file__).resolve().parent.parent / "audit_log")
 
 # Which column dates each kind of input -- the same basis the matching uses.
 _DATE_COLUMNS = {
@@ -61,9 +64,11 @@ _DATE_COLUMNS = {
 }
 
 
-def log_dir() -> Path:
-    """AUDIT_LOG_DIR if set (a Volume path on Databricks), else audit_log/."""
-    return Path(os.environ.get("AUDIT_LOG_DIR") or DEFAULT_LOG_DIR)
+def log_dir() -> str:
+    """AUDIT_LOG_DIR if set (a Volume path on Databricks), else audit_log/.
+    A plain string: Volume paths must keep their "/" separators, which
+    Path would turn into backslashes on Windows."""
+    return os.environ.get("AUDIT_LOG_DIR") or DEFAULT_LOG_DIR
 
 
 def utc_now() -> datetime:
@@ -293,18 +298,17 @@ def recent_months(now: datetime | None = None, count: int = 2) -> list[str]:
     return months
 
 
-def write_entry(entry: dict, base: Path | None = None) -> Path:
+def write_entry(entry: dict, base: str | os.PathLike | None = None) -> str:
     """Write one entry to its own new file under <kind>/<year-month>/, so
-    the folder a page has to list stays small. Never overwrites ("x" mode)."""
-    folder = (base or log_dir()) / entry["kind"] / month_of(entry)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / _filename(entry)
-    with open(path, "x", encoding="utf-8") as f:
-        json.dump(entry, f, indent=2, default=str)
+    the folder a page has to list stays small. Never overwrites an existing
+    file (overwrite=False), locally or on a Volume."""
+    path = volume_files.join(base or log_dir(), entry["kind"], month_of(entry), _filename(entry))
+    data = json.dumps(entry, indent=2, default=str).encode("utf-8")
+    volume_files.write_bytes(path, data, overwrite=False)
     return path
 
 
-def try_write(entry: dict, base: Path | None = None) -> str | None:
+def try_write(entry: dict, base: str | os.PathLike | None = None) -> str | None:
     """write_entry, but returns the error message instead of raising -- an
     audit write failing must never stop someone's reconciliation."""
     try:
@@ -314,22 +318,29 @@ def try_write(entry: dict, base: Path | None = None) -> str | None:
     return None
 
 
-def read_entries(kind: str, base: Path | None = None, months: Iterable[str] | None = None) -> tuple[list[dict], int]:
+def read_entries(
+    kind: str, base: str | os.PathLike | None = None, months: Iterable[str] | None = None
+) -> tuple[list[dict], int]:
     """Entries of one kind, newest first, and how many files couldn't be
     read. `months` limits it to those year-month folders (see
-    recent_months); None reads every month."""
-    folder = (base or log_dir()) / kind
-    if not folder.is_dir():
-        return [], 0
+    recent_months); None reads every month. A missing folder is just empty;
+    a folder that can't be listed raises, so the page can say so."""
+    folder = volume_files.join(base or log_dir(), kind)
     if months is None:
-        paths = folder.glob("*/*.json")
+        month_dirs = [volume_files.join(folder, e.name) for e in volume_files.list_dir(folder) if e.is_dir]
     else:
-        paths = (p for m in months for p in (folder / m).glob("*.json"))
+        month_dirs = [volume_files.join(folder, m) for m in months]
+    paths = [
+        volume_files.join(month_dir, e.name)
+        for month_dir in month_dirs
+        for e in volume_files.list_dir(month_dir)
+        if not e.is_dir and e.name.endswith(".json")
+    ]
     entries, unreadable = [], 0
     for path in paths:
         try:
-            entries.append(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
+            entries.append(json.loads(volume_files.read_bytes(path).decode("utf-8")))
+        except Exception:  # unreadable or not valid JSON -- counted, not fatal
             unreadable += 1
     entries.sort(key=lambda e: str(e.get("timestamp_utc", "")), reverse=True)
     return entries, unreadable

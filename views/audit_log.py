@@ -4,8 +4,6 @@ Listed in the navigation only for AUDIT_VIEWERS (or locally, when that isn't
 set), since it shows colleagues' names and activity; the check is repeated
 here in case the page is ever reached another way."""
 
-from pathlib import Path
-
 import streamlit as st
 
 from core import audit
@@ -28,10 +26,10 @@ if not can_view_audit_log():
 
 @st.cache_data(ttl=60, show_spinner="Reading the audit log...")
 def _read(kind: str, folder: str, months: tuple[str, ...] | None) -> tuple[list[dict], int]:
-    return audit.read_entries(kind, Path(folder), months)
+    return audit.read_entries(kind, folder, months)
 
 
-folder = str(audit.log_dir())
+folder = audit.log_dir()
 recent = audit.recent_months()  # this month and last, UTC
 col_scope, col_refresh = st.columns([4, 1], gap="medium")
 with col_scope:
@@ -42,8 +40,12 @@ with col_refresh:
     if st.button("Refresh", key="audit_refresh"):
         _read.clear()
 months = None if load_all else tuple(recent)
-access, access_unreadable = _read(audit.ACCESS, folder, months)
-runs, runs_unreadable = _read(audit.RUNS, folder, months)
+try:
+    access, access_unreadable = _read(audit.ACCESS, folder, months)
+    runs, runs_unreadable = _read(audit.RUNS, folder, months)
+except Exception as e:  # e.g. no read permission on the Volume
+    render(c.callout(f"Couldn't read the audit log at {folder} ({type(e).__name__}: {e}).", tone="alert"))
+    st.stop()
 
 render(
     c.facts(

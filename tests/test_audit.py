@@ -1,5 +1,6 @@
 """Unit tests for core.audit -- the access and run logs. Synthetic data only;
-every write goes to a temporary folder."""
+every write goes to a temporary folder, or for /Volumes/ paths to the
+in-memory fake files client (tests/fake_files.py)."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from unittest import mock
 
 import pandas as pd
 
-from core import audit
+from core import audit, volume_files
 from core.config import get_account
 from core.matching import run_phase2
 from core.models import (
@@ -25,6 +26,7 @@ from core.models import (
     Phase3Finding,
     ReconStatus,
 )
+from tests.fake_files import FakeFiles, PermissionDenied
 
 NOW = datetime(2026, 9, 2, 14, 30, 5, tzinfo=timezone.utc)
 DATABRICKS = audit.Identity("jane.analyst@example.com", "jane.analyst", local=False)
@@ -172,15 +174,15 @@ class TestStorage(unittest.TestCase):
     def test_each_entry_gets_its_own_file_in_its_own_folder(self):
         access = audit.access_entry("session-1", DATABRICKS, "Overview", "abc1234", NOW)
         run = _run_entry()
-        access_path = audit.write_entry(access, self.base)
-        run_path = audit.write_entry(run, self.base)
+        access_path = Path(audit.write_entry(access, self.base))
+        run_path = Path(audit.write_entry(run, self.base))
         self.assertEqual(access_path.parent, self.base / "access" / "2026-09")
         self.assertEqual(run_path, self.base / "runs" / "2026-09" / f"{run['run_id']}.json")
         self.assertEqual(json.loads(run_path.read_text(encoding="utf-8")), json.loads(json.dumps(run, default=str)))
 
     def test_audit_log_dir_environment_variable(self):
         with mock.patch.dict(os.environ, {"AUDIT_LOG_DIR": str(self.base / "volume")}):
-            self.assertEqual(audit.log_dir(), self.base / "volume")
+            self.assertEqual(audit.log_dir(), str(self.base / "volume"))
             audit.write_entry(audit.access_entry("s", DATABRICKS, "Overview", "v", NOW))
         self.assertEqual(len(list((self.base / "volume" / "access" / "2026-09").glob("*.json"))), 1)
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -217,6 +219,50 @@ class TestStorage(unittest.TestCase):
         everything, _ = audit.read_entries("access", self.base)
         self.assertEqual([e["session_id"] for e in recent], ["september", "august"])
         self.assertEqual([e["session_id"] for e in everything], ["september", "august", "july"])
+
+
+class TestVolumeStorage(unittest.TestCase):
+    """The same storage on a /Volumes/ path, through the fake files client --
+    what the deployed app does, where /Volumes isn't mounted."""
+
+    BASE = "/Volumes/catalog/schema/audit_log"
+
+    def setUp(self):
+        self.fake = FakeFiles()
+        volume_files.set_files_client(self.fake)
+        self.addCleanup(volume_files.set_files_client, None)
+
+    def test_writes_go_through_the_files_api_without_overwriting(self):
+        run = _run_entry()
+        path = audit.write_entry(run, self.BASE)
+        self.assertEqual(path, f"{self.BASE}/runs/2026-09/{run['run_id']}.json")
+        self.assertEqual(self.fake.uploads, [(path, False)])
+        self.assertEqual(json.loads(self.fake.files[path]), json.loads(json.dumps(run, default=str)))
+        self.assertIsNotNone(audit.try_write(run, self.BASE))  # second write of the same entry refused
+        self.assertEqual(len(self.fake.files), 1)
+
+    def test_audit_log_dir_keeps_forward_slashes(self):
+        with mock.patch.dict(os.environ, {"AUDIT_LOG_DIR": self.BASE}):
+            self.assertEqual(audit.log_dir(), self.BASE)
+            path = audit.write_entry(audit.access_entry("s", DATABRICKS, "Overview", "v", NOW))
+        self.assertTrue(path.startswith(f"{self.BASE}/access/2026-09/"), path)
+
+    def test_read_newest_first_by_month_and_count_unreadable(self):
+        for when, session in ((datetime(2026, 7, 31, tzinfo=timezone.utc), "july"), (NOW.replace(month=8), "august"), (NOW, "september"), (NOW.replace(minute=1), "earlier")):
+            audit.write_entry(audit.access_entry(session, DATABRICKS, "Overview", "v", when), self.BASE)
+        volume_files.write_bytes(f"{self.BASE}/access/2026-09/broken.json", b"{not json")
+        everything, unreadable = audit.read_entries("access", self.BASE)
+        self.assertEqual([e["session_id"] for e in everything], ["september", "earlier", "august", "july"])
+        self.assertEqual(unreadable, 1)
+        recent, _ = audit.read_entries("access", self.BASE, audit.recent_months(NOW))
+        self.assertEqual([e["session_id"] for e in recent], ["september", "earlier", "august"])
+        self.assertEqual(audit.read_entries("runs", self.BASE), ([], 0))  # no folder yet
+
+    def test_listing_errors_reach_the_page(self):
+        audit.write_entry(audit.access_entry("s", DATABRICKS, "Overview", "v", NOW), self.BASE)
+        self.fake.denied.add(f"{self.BASE}/access")
+        with self.assertRaises(PermissionDenied):
+            audit.read_entries("access", self.BASE)
 
 
 class TestViews(unittest.TestCase):

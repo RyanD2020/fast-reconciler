@@ -6,3 +6,6 @@
 streamlit>=1.37
 pandas>=2.0
 openpyxl>=3.1
+# Files API for /Volumes/ paths inside a Databricks App (core/volume_files.py).
+# Only imported for Volume paths, so local runs work without it.
+databricks-sdk>=0.30
