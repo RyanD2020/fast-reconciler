@@ -9,6 +9,8 @@ from core.ui import (
     current_account,
     render,
     render_results_table,
+    run_log_sheet,
+    run_stamp,
     run_with_persistence,
     source_input,
     workbook_download,
@@ -57,7 +59,8 @@ def _announce(run):
 
 
 run = run_with_persistence(
-    "Run Phase 1 reconciliation", "phase1_state", ready, account.account_number, _compute, on_complete=_announce
+    "Run Phase 1 reconciliation", "phase1_state", ready, account.account_number, _compute, on_complete=_announce,
+    phase="Phase 1", inputs={"cadency": "cadency", "sap": "sap"},
 )
 
 if run is None:
@@ -69,6 +72,7 @@ else:
     results_df = result.as_dataframe()
 
     render(c.verdict(summary, noun="day"))
+    run_stamp(run)
     render(c.kpis(c.phase1_kpis(summary, result)))
     render(c.heartbeat(result.daily_results))
 
@@ -88,6 +92,7 @@ else:
         ("SAP - Phase 1 Qualifying", result.sap_detail),
         ("Cadency - Raw", run["cadency"]),
         ("SAP - Raw", run["sap"]),
+        *run_log_sheet(run),
     ]
     period = f"_{summary.first_date}_{summary.last_date}" if summary.first_date else ""
     filename = f"phase1_reconciliation_{account.account_number}{period}.xlsx"

@@ -233,6 +233,12 @@ _COMPONENTS = """
 .nyl-burst span:nth-child(5) { --a: 180deg; } .nyl-burst span:nth-child(6) { --a: 225deg; }
 .nyl-burst span:nth-child(7) { --a: 270deg; } .nyl-burst span:nth-child(8) { --a: 315deg; }
 
+.nyl-runid { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 10px; font: 13px/1.4 var(--nyl-sans); color: var(--nyl-ink-muted); }
+.nyl-runid__k { font-weight: 700; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+.nyl-runid__v { font: 700 13px var(--nyl-mono); color: var(--nyl-dark); }
+.nyl-runid.is-alert { padding: 10px 14px; background: var(--nyl-grey); border-left: 4px solid var(--nyl-dark); }
+.nyl-runid.is-alert .nyl-runid__s { color: var(--nyl-dark); font-weight: 700; }
+
 .nyl-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 16px; }
 .nyl-kpi { background: var(--nyl-white); border: 1px solid var(--nyl-grey); border-top: 5px solid var(--nyl-dark); padding: 18px 20px 18px; animation: nyl-rise .5s ease both; }
 .nyl-kpi.is-ok { border-top-color: var(--nyl-green); }

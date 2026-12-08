@@ -24,3 +24,6 @@ venv/
 # OS / editor
 .DS_Store
 .vscode/
+
+# Audit log written locally (AUDIT_LOG_DIR unset) -- colleagues' names and activity
+audit_log/

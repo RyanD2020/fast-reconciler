@@ -11,6 +11,8 @@ from core.ui import (
     current_account,
     render,
     render_results_table,
+    run_log_sheet,
+    run_stamp,
     run_with_persistence,
     source_input,
     workbook_download,
@@ -68,7 +70,8 @@ def _announce(run):
 
 
 run = run_with_persistence(
-    "Run Phase 2 reconciliation", "phase2_state", ready, account.account_number, _compute, on_complete=_announce
+    "Run Phase 2 reconciliation", "phase2_state", ready, account.account_number, _compute, on_complete=_announce,
+    phase="Phase 2", inputs={"cadency": "phase2_cadency", "bank": "phase2_bank"},
 )
 
 if run is None:
@@ -80,6 +83,7 @@ else:
     results_df = result.as_dataframe()
 
     render(c.verdict(summary, noun="flow-code day", show_population=True))
+    run_stamp(run)
     if summary.total:
         render(c.kpis(c.phase2_kpis(summary, result, len(rules))))
         render(c.status_matrix(result.daily_results, rules))
@@ -100,6 +104,7 @@ else:
             ("Bank - Phase 2 Qualifying", result.bank_detail),
             ("Cadency - Raw", run["cadency"]),
             ("Bank - Raw", run["bank"]),
+            *run_log_sheet(run),
         ]
         filename = f"phase2_reconciliation_{account.account_number}_{summary.first_date}_{summary.last_date}.xlsx"
 

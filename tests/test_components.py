@@ -139,6 +139,22 @@ class TestVerdict(unittest.TestCase):
         self.assertEqual((tile.value, tile.sub), ("1", "0 source data missing · 1 pending"))
 
 
+class TestRunStamp(unittest.TestCase):
+    def test_shows_the_run_id(self):
+        html = c.run_stamp("20260902-143005-1a2b3c4d", None)
+        self.assertIn("20260902-143005-1a2b3c4d", html)
+        self.assertIn("Recorded in the audit log", html)
+        self.assertNotIn("is-alert", html)
+        self.assertEqual(_first_tag(html), "div")
+
+    def test_failed_write_is_a_visible_warning_and_escaped(self):
+        html = c.run_stamp("20260902-143005-1a2b3c4d", "PermissionError: <denied>")
+        self.assertIn("is-alert", html)
+        self.assertIn("Not written to the audit log", html)
+        self.assertIn("&lt;denied&gt;", html)
+        self.assertIn("This run has no audit record", c.run_stamp(None, "couldn't build the run record"))
+
+
 class TestVisuals(unittest.TestCase):
     def test_heartbeat_has_one_square_per_day_with_glyph(self):
         html = c.heartbeat([_r(3, 0, ReconStatus.RECONCILED), _r(4, 5, ReconStatus.DOES_NOT_RECONCILE)])

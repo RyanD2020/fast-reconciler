@@ -5,10 +5,9 @@ Built by **Ryan Doswell**
 A Streamlit prototype for the daily FAST reconciliation tool described in
 Sean Kelly's Accounting Reconciliation Business Requirements doc, the
 Cadency-to-SAP Monthly Trial Balance Procedure doc, and the CODA project
-meeting notes. **Note on direction:** both of those docs name an
-Excel/Power Query build as the officially proposed solution; this Streamlit
-app is exploratory/fallback work, not (yet) the agreed deliverable — see
-the CODA meeting notes' "Recommended Direction" section.
+meeting notes. **Note on direction:** those docs proposed an Excel/Power
+Query build, but per the 2026-12-07 demo review this web app is the
+direction — see "Direction" under the open items below.
 
 **This is a shell, not a finished tool** — Phase 1 and Phase 2 are real and
 tested; Phase 3 is built and tested for reclaim credits (+166), with reclaim
@@ -31,6 +30,7 @@ app.yaml                        Databricks Apps run config
 requirements.txt
 views/
   overview.py                   Landing page: live status of each phase this session, how it works, credits
+  audit_log.py                  Audit log - access and run entries; only for AUDIT_VIEWERS (see "Audit log" below)
   phase1.py                     Phase 1 - FAST vs. SAP
   phase2.py                     Phase 2 - Treasury / bank Flow Codes
   phase3.py                     Phase 3 - reclaim credits net of DCU splits, with timing research
@@ -43,6 +43,7 @@ core/
   models.py                     DailyResult / Phase1Result / Phase2Result / Phase3Result dataclasses
   export.py                     Excel export -- see "Excel export" below
   insights.py                   Run summaries behind the verdict, KPI tiles and "Run details" (Streamlit-free)
+  audit.py                      Audit log: access and run entries, one JSON file each (Streamlit-free)
   brand.py                      NYL colors, fonts, status glyphs, credits -- single source of truth
   theme.py                      The stylesheet, built from brand.py (Streamlit-free)
   components.py                 HTML building blocks: hero, verdict, KPI tiles, heartbeat, status matrix... (Streamlit-free)
@@ -57,6 +58,7 @@ tests/
   test_schema.py                Unit tests for column resolution (real SAP layout, TA vs. Amount priority)
   test_insights.py              Unit tests for the verdict / KPI math
   test_components.py            Unit tests for the UI HTML: escaping of uploaded text, verdict wording, markup shape
+  test_audit.py                 Unit tests for the audit log (identity, entries, storage in a temp folder, viewers)
 sample_data/
   sample_cadency_export.csv     Synthetic data — NOT real transactions — covers Phase 1 + Phase 2 Flow Codes
   sample_sap_export.csv         Synthetic data — includes one intentional mismatch day
@@ -239,8 +241,9 @@ not an official asset. Swap `core/components.py::logo_mark` (and
 
 ## The interface
 
-- **Navigation** (`st.navigation` in `app.py`): Overview, then Phase 1 / 2 /
-  3, with one shared account selector and the credits card in the sidebar.
+- **Navigation** (`st.navigation` in `app.py`): Overview (and the Audit log,
+  for viewers), then Phase 1 / 2 / 3, with one shared account selector and
+  the credits card in the sidebar.
 - **Hero** on every page: the NYL diagonal-mask motif (Dark Blue field, steep
   white rule, Blue slab) with a field of squares that shimmers gently.
 - **Verdict banner**: one sentence that answers "did it reconcile?", naming
@@ -304,6 +307,43 @@ something unfamiliar:
    the same filtered tabs Sean's sheet already has (his Tab 1 / Tab 2).
 3. **Cadency - Raw** / **SAP or Bank - Raw** — the source file exactly as
    uploaded, unfiltered (his Tab 3), for backup/reference.
+4. **Run log** — the run's audit record (run ID, who, when, app version,
+   each input file's name / sheet / mode / rows / date range / SHA-256, and
+   the result summary), so any workbook can be traced to its run.
+
+## Audit log
+
+`core/audit.py` records two things, each entry in its own JSON file under
+`AUDIT_LOG_DIR` (a Unity Catalog Volume path on Databricks; `audit_log/` in
+the project folder locally, which is gitignored). One file per entry
+because Volumes don't support appending to a shared file well.
+
+- **`access/<yyyy-mm>/`** — one entry per new browser session (not per rerun):
+  session ID, UTC timestamp, the user's email and username from the
+  headers Databricks Apps forwards, the first page opened and the app
+  version. Running locally there are no headers, so the OS user is
+  recorded and the entry is marked local.
+- **`runs/<yyyy-mm>/`** — one entry per reconciliation run: run ID, session ID, UTC
+  timestamp, user, account, phase, app version, and for each input file
+  its name, sheet, input mode, row count, date range and SHA-256 hash, plus
+  the result summary (status counts and net difference; for Phase 3, the
+  number of items to research and their total). No transaction rows are
+  stored — the items themselves stay on the Phase 3 page and in its export.
+
+Every phase logs the same way, from the shared run step
+(`core/ui.py::run_with_persistence`). The run ID is shown under each
+verdict and goes into the export's **Run log** sheet. If a write fails, the
+page shows a warning and carries on — results are never lost to it.
+
+The app version is `APP_VERSION` if set, else the git commit, else
+`unknown`. A deployment synced without `.git` should set `APP_VERSION`.
+
+The **Audit log** page (under Workspace) lists both, newest first, with
+user / account / phase filters. It reads the current and previous month
+by default; **Load everything** reads every month folder. Because it shows colleagues' names and
+activity, it only appears for the emails or usernames in `AUDIT_VIEWERS`
+(comma-separated). When that isn't set, it only appears locally. See
+[DEPLOYMENT.md](DEPLOYMENT.md) for the Volume grant and both settings.
 
 ## Running the tests
 
@@ -392,8 +432,8 @@ Before this, that tab failed to load in Phase 2 as well.
   a transaction type actually easy.
 - **Ownership** — rules vs. hosting vs. defect-fix vs. deployment ownership
   is still an open leadership question (Umar was named as the contact).
-- **Direction tension** — both the CODA meeting notes and Sean's own
-  Business Requirements doc name Excel + Power Query as the *proposed*
-  solution, with Streamlit as a fallback "if Excel proves insufficient."
-  Worth being clear internally about whether this shell is that fallback
-  being built in parallel, or a decision to go this route instead.
+- **Direction** — settled at the 2026-12-07 demo review. The CODA meeting notes and Sean's Business Requirements doc had
+  named Excel + Power Query as the proposed solution, with Streamlit as a
+  fallback; this web app is now the direction. Running it daily from source
+  data is the agreed next step. Until that daily loader is built, inputs
+  stay manual — an uploaded file or a Volume path (`core/io_utils.py`).

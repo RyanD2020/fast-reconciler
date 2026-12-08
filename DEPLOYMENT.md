@@ -2,9 +2,9 @@
 
 **Status: not deployed anywhere yet.** This documents what's needed to
 deploy this app to Databricks Apps (the platform named in Sean's Business
-Requirements doc / the CODA meeting notes as the eventual target if this
-Streamlit route is used instead of Excel — see the README's "direction
-tension" note), and is explicit about what's confirmed vs. assumed, since
+Requirements doc / the CODA meeting notes; per the 2026-12-07 demo review,
+this web app is the direction — see the README's
+"Direction" note), and is explicit about what's confirmed vs. assumed, since
 I have no network access from this environment and no sibling Databricks
 Apps config from your org to test or compare against.
 
@@ -20,18 +20,88 @@ Apps config from your org to test or compare against.
       secret scopes, service principal assignment) that this should follow
       instead of the generic one committed here. I don't have an existing
       app to match against — see the note in `app.yaml`.
-- [ ] No secrets or credentials are needed for anything currently built —
-      v1 is manual file upload/Volume-path only, no live system connections
-      (per the CODA meeting notes' explicit decision). If that changes,
-      this section needs to change with it.
+- [ ] A Unity Catalog Volume for the audit log, with **write** access for
+      the app's service principal — see "Audit log" below.
+
+## Audit log
+
+The app writes an audit entry for every new session and every
+reconciliation run, one JSON file each (see the README's "Audit log"
+section). On Databricks it must write to a Volume:
+
+1. **Create or pick a Volume** for it, e.g. `<catalog>.<schema>.<volume>`.
+2. **Grant the app's service principal** (shown on the App's page once it's
+   created) write access, plus read so the Audit log page can list entries:
+
+   ```sql
+   GRANT USE CATALOG ON CATALOG <catalog> TO `<app service principal>`;
+   GRANT USE SCHEMA ON SCHEMA <catalog>.<schema> TO `<app service principal>`;
+   GRANT READ VOLUME, WRITE VOLUME ON VOLUME <catalog>.<schema>.<volume> TO `<app service principal>`;
+   ```
+
+   People reading the log through the app don't need their own grant — the
+   app reads it as the service principal. Keep direct access to the
+   Volume to the people who should see colleagues' activity.
+3. **Set the environment** in `app.yaml`:
+
+   ```yaml
+   env:
+     - name: AUDIT_LOG_DIR
+       value: "/Volumes/<catalog>/<schema>/<volume>/fast-reconciler-audit"
+     - name: AUDIT_VIEWERS
+       value: "first.viewer@example.com,second.viewer@example.com"
+     - name: APP_VERSION       # optional: the git commit you deployed
+       value: "<commit>"
+   ```
+
+   - `AUDIT_LOG_DIR` — where entries go. The app creates the `access/` and
+     `runs/` subfolders, each split by month (`access/2026-12/`). Unset, it writes to `audit_log/` in the app's own
+     folder, which on Databricks isn't where you want it.
+   - `AUDIT_VIEWERS` — comma-separated emails or usernames who see the
+     **Audit log** page. **Always set it on Databricks.** Unset, the page is
+     shown only when running locally.
+   - `APP_VERSION` — recorded on every entry. `databricks sync` doesn't
+     copy `.git`, so without this the version is `unknown`.
+
+**Assumed, not verified here:** the user comes from the
+`X-Forwarded-Email` / `X-Forwarded-Preferred-Username` headers Databricks
+Apps forwards, and the app recognises Databricks by the
+`DATABRICKS_APP_NAME` / `DATABRICKS_APP_PORT` environment variables. Both
+are from Databricks' documentation. If the headers are missing, entries
+record the user as unknown and the Audit log page stays hidden.
+
+If a write fails (no grant, wrong path), the page shows a warning and the
+person keeps working — check the first deployed run for that warning.
 
 ## Steps (via Databricks CLI, once you have workspace access)
 
-```bash
-databricks apps create fast-reconciler
-databricks sync . /Workspace/Users/<you>/fast-reconciler
-databricks apps deploy fast-reconciler --source-code-path /Workspace/Users/<you>/fast-reconciler
-```
+1. **Set `APP_VERSION` to the commit being deployed**, so every audit
+   entry and every workbook's Run log sheet names the exact code that
+   produced it. `databricks sync` doesn't copy `.git`, so the app can't
+   work it out itself. Deploy from a clean, committed checkout, then:
+
+   ```bash
+   git status --short          # should print nothing - commit first
+   git rev-parse --short HEAD  # e.g. fc26804
+   ```
+
+   and put that value in `app.yaml` under `env:` (see "Audit log" above):
+
+   ```yaml
+     - name: APP_VERSION
+       value: "fc26804"
+   ```
+
+   Update it on every deployment. Leave this `app.yaml` edit uncommitted
+   (or keep it in a deploy-only copy): committing it would make a new
+   commit, and the recorded version would no longer match.
+2. **Create, sync and deploy:**
+
+   ```bash
+   databricks apps create fast-reconciler
+   databricks sync . /Workspace/Users/<you>/fast-reconciler
+   databricks apps deploy fast-reconciler --source-code-path /Workspace/Users/<you>/fast-reconciler
+   ```
 
 Or via the workspace UI: **Compute → Apps → Create App**, then point it at
 this source. **I have not run these commands myself** (no Databricks Apps
@@ -51,6 +121,12 @@ version before relying on them.
       end-to-end with the granted service principal.
 - [ ] Decide who gets access (workspace group vs. individual users) via the
       App's permissions tab.
+- [ ] Open the app and run one reconciliation, then confirm an entry
+      appeared in both `access/<yyyy-mm>/` and `runs/<yyyy-mm>/` in the audit Volume, with your
+      email on it, and that the run ID shown under the verdict matches the
+      file name and the workbook's **Run log** sheet.
+- [ ] Confirm the **Audit log** page appears for someone in `AUDIT_VIEWERS`
+      and not for someone who isn't.
 
 ## Open items that affect deployment readiness, not just the app.yaml guess
 
